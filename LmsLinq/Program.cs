@@ -6,51 +6,63 @@ using LmsLinq.Models;
 var db = LmsDb.CreateSeeded(seed: 42);
 
 // Q01
-var today = new DateTime(2026, 3, 15);
-var cutoffUtc = DateTime.SpecifyKind(today.AddDays(-30), DateTimeKind.Utc);
+{
+    var today = new DateTime(2026, 3, 15);
+    var cutoff = today.AddDays(-30);
 
-// 1) Method syntax
-var q01Method = db.StudentList
-    .Where(student => student != null && student.User != null && student.AdmissionDate.Year == 2025)
-    .Where(student => student.User.LastLoginAtUtc == null || student.User.LastLoginAtUtc <= cutoffUtc)
-    .OrderBy(student => student.User.LastLoginAtUtc ?? DateTime.MinValue)
-    .ThenBy(student => student.StudentNumber)
-    .Select(student => new
-    {
-        student.StudentNumber,
-        FullName = $"{student.User.FirstName} {student.User.LastName}".Trim(),
-        LastLoginLabel = student.User.LastLoginAtUtc.HasValue
-            ? student.User.LastLoginAtUtc.Value.ToString("yyyy-MM-dd")
-            : "never"
-    })
-    .ToList();
+    // 1) Method syntax
+    var q01Method = db.StudentList
+        .Where(student => student != null
+            && student.AdmissionDate.Year == 2025
+            && student.User != null
+            && (!student.User.LastLoginAtUtc.HasValue
+                || student.User.LastLoginAtUtc.Value <= cutoff))
+        .OrderBy(student => student.User!.LastLoginAtUtc.HasValue ? 1 : 0)
+        .ThenBy(student => student.User!.LastLoginAtUtc ?? DateTime.MinValue)
+        .ThenBy(student => student.StudentNumber)
+        .Select(student => new
+        {
+            StudentNumber = student.StudentNumber ?? "",
+            FullName = $"{student.User!.FirstName} {student.User.LastName}".Trim(),
+            LastLogin = student.User.LastLoginAtUtc.HasValue
+                ? student.User.LastLoginAtUtc.Value.ToString("yyyy-MM-dd")
+                : "never"
+        })
+        .Take(9)
+        .ToList();
 
-// 2) Query syntax
-var q01Query = (
-    from student in db.StudentList
-    where student != null && student.User != null && student.AdmissionDate.Year == 2025
-    where student.User.LastLoginAtUtc == null || student.User.LastLoginAtUtc <= cutoffUtc
-    orderby student.User.LastLoginAtUtc ?? DateTime.MinValue, student.StudentNumber
-    select new
+    // 2) Query syntax
+    var q01Query = (
+        from student in db.StudentList
+        where student != null
+            && student.AdmissionDate.Year == 2025
+            && student.User != null
+            && (!student.User.LastLoginAtUtc.HasValue
+                || student.User.LastLoginAtUtc.Value <= cutoff)
+        orderby student.User!.LastLoginAtUtc.HasValue ? 1 : 0,
+            student.User!.LastLoginAtUtc ?? DateTime.MinValue,
+            student.StudentNumber
+        select new
+        {
+            StudentNumber = student.StudentNumber ?? "",
+            FullName = $"{student.User!.FirstName} {student.User.LastName}".Trim(),
+            LastLogin = student.User.LastLoginAtUtc.HasValue
+                ? student.User.LastLoginAtUtc.Value.ToString("yyyy-MM-dd")
+                : "never"
+        }
+    ).Take(9).ToList();
+
+    Console.WriteLine("=== Q01 (Method syntax) ===");
+    foreach (var item in q01Method)
     {
-        student.StudentNumber,
-        FullName = $"{student.User.FirstName} {student.User.LastName}".Trim(),
-        LastLoginLabel = student.User.LastLoginAtUtc.HasValue
-            ? student.User.LastLoginAtUtc.Value.ToString("yyyy-MM-dd")
-            : "never"
+        Console.WriteLine($"{item.StudentNumber}  {item.FullName}  last login: {item.LastLogin}");
     }
-).ToList();
 
-Console.WriteLine("=== Q01 (Method) ===");
-foreach (var item in q01Method)
-{
-    Console.WriteLine($"{item.StudentNumber}  {item.FullName}  last login: {item.LastLoginLabel}");
-}
-
-Console.WriteLine("=== Q01 (Query) ===");
-foreach (var item in q01Query)
-{
-    Console.WriteLine($"{item.StudentNumber}  {item.FullName}  last login: {item.LastLoginLabel}");
+    Console.WriteLine("=== Q01 (Query syntax) ===");
+    foreach (var item in q01Query)
+    {
+        Console.WriteLine($"{item.StudentNumber}  {item.FullName}  last login: {item.LastLogin}");
+    }
 }
 
 // Q02 
@@ -351,46 +363,34 @@ foreach (var item in q06Result)
     var q10Result = db.SectionList
         .Where(section => section != null
             && section.Term != null
-            && section.Term.TermCode == "2026-SPRING")
-        .Select(section =>
+            && section.Term.TermCode == "2026-SPRING"
+            && section.Capacity > 0)
+        .Select(section => new
         {
-            var enrollments = (section.Enrollments ?? [])
-                .Where(enrollment => enrollment != null)
-                .ToList();
-
-            var enrolledCount = enrollments.Count(enrollment =>
-                enrollment.WaitlistPosition == null
-                && enrollment.EnrollmentStatusId == enrolledStatusId);
-
-            var nextWaitlisted = enrollments
-                .Where(enrollment => enrollment.WaitlistPosition != null)
+            SectionCode = section.SectionCode ?? "",
+            EnrolledCount = (section.Enrollments ?? []).Count(enrollment =>
+                enrollment != null
+                && enrollment.WaitlistPosition == null
+                && enrollment.EnrollmentStatusId == enrolledStatusId),
+            Capacity = section.Capacity,
+            NextWaitlisted = (section.Enrollments ?? [])
+                .Where(enrollment => enrollment != null
+                    && enrollment.WaitlistPosition.HasValue
+                    && enrollment.Student != null)
                 .OrderBy(enrollment => enrollment.WaitlistPosition!.Value)
-                .ThenBy(enrollment => enrollment.Id)
-                .FirstOrDefault();
-
-            return new
-            {
-                section.SectionCode,
-                HasFreeSeats = enrolledCount < section.Capacity,
-                NextWaitlisted = nextWaitlisted
-            };
+                .FirstOrDefault()
         })
-        .Where(entry => entry.HasFreeSeats && entry.NextWaitlisted != null)
-        .OrderBy(entry => entry.SectionCode)
-        .Select(entry => new
-        {
-            entry.SectionCode,
-            StudentNumber = entry.NextWaitlisted!.Student != null
-                ? entry.NextWaitlisted.Student.StudentNumber
-                : "",
-            WaitlistPosition = entry.NextWaitlisted!.WaitlistPosition!.Value
-        })
+        .Where(item => item.EnrolledCount < item.Capacity && item.NextWaitlisted != null)
+        .OrderBy(item => item.SectionCode)
+        .Take(6)
         .ToList();
 
-    Console.WriteLine($"=== Q10 ===");
+    Console.WriteLine("=== Q10 ===");
     foreach (var item in q10Result)
     {
-        Console.WriteLine($"{item.SectionCode}: promote {item.StudentNumber} (waitlist #{item.WaitlistPosition})");
+        var studentNumber = item.NextWaitlisted!.Student?.StudentNumber ?? "";
+        var waitlistPosition = item.NextWaitlisted.WaitlistPosition!.Value;
+        Console.WriteLine($"{item.SectionCode}: promote {studentNumber} (waitlist #{waitlistPosition})");
     }
 }
 
@@ -419,4 +419,318 @@ foreach (var item in q06Result)
 
     Console.WriteLine("=== Q11 ===");
     Console.WriteLine(string.Join(" | ", q11RosterPage));
+}
+
+// Q12
+{
+    const string invoiceNumber = "INV-2026-SPRING-S202100014";
+
+    var invoice = db.InvoiceList
+        .FirstOrDefault(invoiceItem => invoiceItem != null && invoiceItem.InvoiceNumber == invoiceNumber);
+
+    Console.WriteLine("=== Q12 ===");
+    if (invoice != null)
+    {
+        var invoiceLines = (invoice.Items ?? [])
+            .Where(line => line != null)
+            .OrderBy(line => line.Id)
+            .Select(line => new
+            {
+                Description = line.Description ?? "",
+                Amount = line.LineAmount ?? (line.Quantity * line.UnitPrice)
+            })
+            .ToList();
+
+        foreach (var line in invoiceLines)
+        {
+            Console.WriteLine($"{line.Description}  {line.Amount:0.##}");
+        }
+
+        var invoicePayments = (invoice.Payments ?? [])
+            .Where(payment => payment != null)
+            .ToList();
+
+        var totalAmount = invoice.TotalAmount;
+        var paidAmount = invoicePayments.Count > 0
+            ? invoicePayments.Sum(payment => payment.Amount)
+            : invoice.PaidAmount;
+        var remainingAmount = totalAmount - paidAmount;
+
+        Console.WriteLine($"Total {totalAmount:0.##}  Paid {paidAmount:0.0}  Remaining {remainingAmount:0.0}");
+    }
+    else
+    {
+        Console.WriteLine($"Invoice {invoiceNumber} not found.");
+    }
+}
+
+// Q13
+{
+    const int batchSize = 100;
+
+    var unpaidStudentEmails = db.InvoiceList
+        .Where(invoice => invoice != null
+            && invoice.TotalAmount > invoice.PaidAmount
+            && invoice.Student != null
+            && invoice.Student.User != null
+            && !string.IsNullOrWhiteSpace(invoice.Student.User.Email))
+        .Select(invoice => invoice.Student.User.Email.Trim())
+        .Distinct()
+        .OrderBy(email => email, StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    var emailBatches = unpaidStudentEmails
+        .Chunk(batchSize)
+        .ToList();
+
+    Console.WriteLine("=== Q13 ===");
+    for (int batchIndex = 0; batchIndex < emailBatches.Count; batchIndex++)
+    {
+        var currentBatch = emailBatches[batchIndex];
+        var firstEmail = currentBatch.FirstOrDefault() ?? "";
+        var lastEmail = currentBatch.LastOrDefault() ?? "";
+        Console.WriteLine($"batch {batchIndex + 1} of {currentBatch.Length}: [{firstEmail}] .. [{lastEmail}]");
+    }
+}
+
+// Q14
+{
+    const string studentNumber = "S202400059";
+
+    var student = db.StudentList
+        .FirstOrDefault(item => item != null && item.StudentNumber == studentNumber);
+
+    Console.WriteLine("=== Q14 ===");
+    if (student != null)
+    {
+        var passedGradesByCourseId = (student.Enrollments ?? [])
+            .Where(enrollment => enrollment != null
+                && enrollment.Section != null
+                && enrollment.Section.Course != null
+                && enrollment.FinalScore.HasValue
+                && enrollment.FinalScore.Value >= enrollment.Section.Course.PassingScore)
+            .GroupBy(enrollment => enrollment.Section.CourseId)
+            .ToDictionary(
+                group => group.Key,
+                group => group.Max(enrollment => enrollment.FinalScore!.Value));
+
+        var activeMemberships = (student.Memberships ?? [])
+            .Where(membership => membership != null && membership.IsActive && !membership.IsDeleted)
+            .ToList();
+
+        var programIds = activeMemberships
+            .Select(membership => membership.ProgramId)
+            .Distinct()
+            .ToHashSet();
+
+        var programCourses = db.ProgramCourseList
+            .Where(programCourse => programCourse != null
+                && programIds.Contains(programCourse.ProgramId)
+                && programCourse.Course != null)
+            .Select(programCourse => programCourse.Course)
+            .Distinct()
+            .ToList();
+
+        var eligibleCourses = programCourses
+            .Where(course => !passedGradesByCourseId.ContainsKey(course.Id))
+            .Where(course =>
+            {
+                var prerequisites = db.CoursePrerequisiteList
+                    .Where(prerequisite => prerequisite != null && prerequisite.CourseId == course.Id)
+                    .ToList();
+
+                return prerequisites.All(prerequisite =>
+                    passedGradesByCourseId.TryGetValue(prerequisite.PrerequisiteCourseId, out var bestScore)
+                    && bestScore >= prerequisite.MinimumGradePercent);
+            })
+            .OrderBy(course => course.Code)
+            .ToList();
+
+        var programCode = activeMemberships
+            .Select(membership => membership.Program?.Code)
+            .FirstOrDefault(code => !string.IsNullOrWhiteSpace(code)) ?? "";
+
+        Console.WriteLine($"{programCode}, passed {passedGradesByCourseId.Count} courses");
+        Console.WriteLine(string.Join(", ", eligibleCourses.Select(course => course.Code)));
+    }
+    else
+    {
+        Console.WriteLine($"Student {studentNumber} not found.");
+    }
+}
+
+// Q15
+{
+    const byte enrolledStatusId = 1;
+    const byte absentStatusId = 2;
+
+    var q15Result = db.EnrollmentList
+        .Where(enrollment => enrollment != null
+            && enrollment.EnrollmentStatusId == enrolledStatusId
+            && enrollment.WaitlistPosition == null
+            && enrollment.Student != null
+            && enrollment.Student.CurrentGpa.HasValue
+            && enrollment.Student.CurrentGpa.Value < 2.0m
+            && enrollment.Section != null
+            && enrollment.Section.Term != null
+            && enrollment.Section.Term.TermCode == "2026-SPRING"
+            && enrollment.Section.Course != null
+            && (enrollment.AttendanceRecords ?? []).Any(record =>
+                record != null && record.AttendanceStatusId == absentStatusId))
+        .Select(enrollment => new
+        {
+            StudentNumber = enrollment.Student.StudentNumber ?? "",
+            Gpa = enrollment.Student.CurrentGpa!.Value,
+            CourseCode = enrollment.Section.Course.Code ?? ""
+        })
+        .Distinct()
+        .OrderBy(item => item.Gpa)
+        .ThenBy(item => item.StudentNumber)
+        .ThenBy(item => item.CourseCode)
+        .Take(8)
+        .ToList();
+
+    Console.WriteLine($"=== Q15 ({q15Result.Count} rows) ===");
+    foreach (var item in q15Result)
+    {
+        Console.WriteLine($"{item.StudentNumber} {item.Gpa:0.00}  {item.CourseCode}");
+    }
+}
+
+// Q16
+{
+    var q16Result = db.EnrollmentList
+        .Where(enrollment => enrollment != null
+            && enrollment.Section != null
+            && enrollment.Section.Term != null
+            && enrollment.Section.Term.TermCode == "2025-SPRING"
+            && enrollment.Section.Course != null
+            && enrollment.Student != null
+            && enrollment.AttendanceRecords != null
+            && enrollment.AttendanceRecords.Count > 0
+            && enrollment.AttendanceRecords.All(record =>
+                record != null
+                && record.AttendanceStatusId == 1
+                && record.MinutesLate == 0))
+        .Select(enrollment => new
+        {
+            StudentNumber = enrollment.Student.StudentNumber ?? "",
+            CourseCode = enrollment.Section.Course.Code ?? "",
+            SessionsCount = enrollment.AttendanceRecords.Count
+        })
+        .Distinct()
+        .OrderByDescending(item => item.SessionsCount)
+        .ThenBy(item => item.StudentNumber)
+        .ThenBy(item => item.CourseCode)
+        .Take(8)
+        .ToList();
+
+    Console.WriteLine($"=== Q16 ===");
+    foreach (var item in q16Result)
+    {
+        Console.WriteLine($"{item.StudentNumber}  {item.CourseCode}  ({item.SessionsCount} sessions)");
+    }
+}
+
+// Q17
+{
+    const byte enrolledStatusId = 1;
+
+    var q17Result = db.StudentList
+        .Where(student => student != null
+            && student.CurrentGpa.HasValue
+            && student.CurrentGpa.Value < 2.0m
+            && (student.Enrollments ?? []).Any(enrollment =>
+                enrollment != null
+                && enrollment.EnrollmentStatusId == enrolledStatusId
+                && enrollment.WaitlistPosition == null
+                && enrollment.Section != null
+                && enrollment.Section.Term != null
+                && enrollment.Section.Term.TermCode == "2026-SPRING"))
+        .Select(student => new
+        {
+            StudentNumber = student.StudentNumber ?? "",
+            Gpa = student.CurrentGpa!.Value,
+            OwedAmount = (student.Invoices ?? [])
+                .Where(invoice => invoice != null && invoice.TotalAmount > invoice.PaidAmount)
+                .Sum(invoice => invoice.TotalAmount - invoice.PaidAmount)
+        })
+        .Where(item => item.OwedAmount > 0)
+        .OrderBy(item => item.Gpa)
+        .ThenByDescending(item => item.OwedAmount)
+        .ThenBy(item => item.StudentNumber)
+        .Take(8)
+        .ToList();
+
+    Console.WriteLine($"=== Q17 ===");
+    foreach (var item in q17Result)
+    {
+        Console.WriteLine($"{item.StudentNumber}  GPA {item.Gpa:0.00}  owes {item.OwedAmount:0.0}");
+    }
+}
+
+// Q18
+{
+    var q18Result = db.EnrollmentList
+        .Where(enrollment => enrollment != null
+            && enrollment.FinalScore.HasValue
+            && enrollment.Section != null
+            && enrollment.Section.Term != null
+            && enrollment.Section.Term.TermCode == "2025-SPRING"
+            && enrollment.Section.Course != null)
+        .GroupBy(enrollment => enrollment.Section.Course.Code ?? "")
+        .Select(group => new
+        {
+            CourseCode = group.Key,
+            AverageScore = group.Average(enrollment => enrollment.FinalScore!.Value),
+            MinScore = group.Min(enrollment => enrollment.FinalScore!.Value),
+            MaxScore = group.Max(enrollment => enrollment.FinalScore!.Value)
+        })
+        .OrderBy(item => item.AverageScore)
+        .Take(5)
+        .ToList();
+
+    Console.WriteLine("=== Q18 ===");
+    foreach (var item in q18Result)
+    {
+        Console.WriteLine($"{item.CourseCode}  avg {item.AverageScore:0.00}  min {item.MinScore:0.00}  max {item.MaxScore:0.00}");
+    }
+}
+
+
+// Q20
+{
+    const byte enrolledStatusId = 1;
+
+    var q20Result = db.SectionList
+        .Where(section => section != null
+            && section.Term != null
+            && section.Term.TermCode == "2026-SPRING"
+            && section.Course != null
+            && section.Capacity > 0)
+        .GroupBy(section => section.Course.Code ?? "")
+        .Where(group =>
+            group.All(section =>
+            {
+                var enrolledCount = (section.Enrollments ?? []).Count(enrollment =>
+                    enrollment != null
+                    && enrollment.WaitlistPosition == null
+                    && enrollment.EnrollmentStatusId == enrolledStatusId);
+                return (enrolledCount * 100.0 / section.Capacity) >= 80.0;
+            })
+            && group.Any(section =>
+                (section.Enrollments ?? []).Any(enrollment => enrollment != null && enrollment.WaitlistPosition != null)))
+        .Select(group => new
+        {
+            CourseCode = group.Key,
+            SectionsCount = group.Count()
+        })
+        .Take(5)
+        .ToList();
+
+    Console.WriteLine("=== Q20 ===");
+    foreach (var item in q20Result)
+    {
+        Console.WriteLine($"{item.CourseCode}: {item.SectionsCount} sections");
+    }
 }
